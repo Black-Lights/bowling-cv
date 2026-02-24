@@ -118,8 +118,43 @@ def detect_vertical_boundaries_approach1(img, foul_line_params, angle_mode='from
     mid_x = foul_line_params['center_x']
     foul_center_x = foul_line_params['center_x']
     
-    y_top_crop = height // 4
-    y_bottom_crop = 3 * height // 4
+    # Calculate vertical crop region based on config mode
+    from .config import (
+        MASTER_LINE_VERTICAL_CROP_MODE,
+        MASTER_LINE_Y_TOP_CROP,
+        MASTER_LINE_Y_BOTTOM_CROP,
+        MASTER_LINE_PIXELS_FROM_CENTER,
+        MASTER_LINE_PIXELS_FROM_BOTTOM,
+        MASTER_LINE_PIXELS_ABOVE_FOUL,
+        MASTER_LINE_PIXELS_BELOW_FOUL
+    )
+    
+    if MASTER_LINE_VERTICAL_CROP_MODE == 'quarters':
+        # Use fractional values from config
+        y_top_crop = int(height * MASTER_LINE_Y_TOP_CROP)
+        y_bottom_crop = int(height * MASTER_LINE_Y_BOTTOM_CROP)
+    elif MASTER_LINE_VERTICAL_CROP_MODE == 'pixels_from_center':
+        # Center ± pixels (good for low camera angles)
+        img_center_y = height // 2
+        y_top_crop = img_center_y - MASTER_LINE_PIXELS_FROM_CENTER
+        y_bottom_crop = img_center_y + MASTER_LINE_PIXELS_FROM_CENTER
+    elif MASTER_LINE_VERTICAL_CROP_MODE == 'pixels_from_bottom':
+        # Pixels from bottom (focused on lower region)
+        y_bottom_crop = height - MASTER_LINE_PIXELS_FROM_BOTTOM
+        y_top_crop = y_bottom_crop - (2 * MASTER_LINE_PIXELS_FROM_BOTTOM)
+    elif MASTER_LINE_VERTICAL_CROP_MODE == 'pixels_from_foul':
+        # Pixels above/below foul line (BEST for low camera angles!)
+        foul_y = foul_line_params['center_y']
+        y_top_crop = foul_y - MASTER_LINE_PIXELS_ABOVE_FOUL
+        y_bottom_crop = foul_y + MASTER_LINE_PIXELS_BELOW_FOUL
+    elif MASTER_LINE_VERTICAL_CROP_MODE == 'fraction_from_bottom':
+        # Fraction from bottom (e.g., bottom 25%)
+        y_bottom_crop = int(height * MASTER_LINE_Y_BOTTOM_CROP)
+        y_top_crop = int(height * MASTER_LINE_Y_TOP_CROP)
+    else:
+        # Default fallback
+        y_top_crop = height // 4
+        y_bottom_crop = 3 * height // 4
     
     left_lines = []
     right_lines = []

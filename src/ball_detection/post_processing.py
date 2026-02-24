@@ -555,6 +555,19 @@ class TrajectoryReconstructor:
         if window_length % 2 == 0:
             window_length += 1
         
+        # Check if we have enough points for smoothing
+        n_points = len(smoothed_df)
+        if n_points < window_length:
+            if verbose:
+                print(f"  ⚠ Skipping resolution smoothing: need at least {window_length} points, have {n_points}")
+            return smoothed_df
+        
+        # Check polyorder is valid
+        if self.resolution_smooth_polyorder >= window_length:
+            if verbose:
+                print(f"  ⚠ Skipping resolution smoothing: polyorder ({self.resolution_smooth_polyorder}) must be < window_length ({window_length})")
+            return smoothed_df
+        
         # Apply Savitzky-Golay filter
         smoothed_df['x'] = savgol_filter(
             smoothed_df['x'],
@@ -681,6 +694,23 @@ def process_and_reconstruct(
     # Extract BOTH original and transformed trajectories with radius
     original_points = trajectory_data['trajectory_points']['original']
     transformed_points = trajectory_data['trajectory_points']['transformed']
+    
+    # Include interpolated endpoints to prevent trajectory truncation near pins
+    interp_orig = trajectory_data.get('interpolated_endpoints', {}).get('original', [])
+    interp_trans = trajectory_data.get('interpolated_endpoints', {}).get('transformed', [])
+    
+    if interp_orig:
+        last_frame = original_points[-1]['frame_number'] if original_points else 0
+        for i, pt in enumerate(interp_orig):
+            # Assign sequential frame numbers for the interpolated points
+            pt['frame_number'] = last_frame + 1 + i
+            original_points.append(pt)
+            
+    if interp_trans:
+        last_frame = transformed_points[-1]['frame_number'] if transformed_points else 0
+        for i, pt in enumerate(interp_trans):
+            pt['frame_number'] = last_frame + 1 + i
+            transformed_points.append(pt)
     
     # Create DataFrames for both coordinate systems
     raw_df_original = pd.DataFrame([

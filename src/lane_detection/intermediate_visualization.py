@@ -52,6 +52,98 @@ def get_horizontal_intermediates(img):
     }
 
 
+def get_vertical_hough_lines(img, foul_line_params):
+    """
+    Get visualization of detected Hough lines for vertical boundaries.
+    Shows left lines in green, right lines in blue, with counts overlaid.
+    
+    Returns visualization image with Hough lines drawn.
+    """
+    from .detection_functions import detect_vertical_boundaries_approach1
+    from .config import USE_ABSOLUTE_ANGLES
+    
+    height, width = img.shape[:2]
+    
+    if foul_line_params is None:
+        # Return blank with error message
+        vis = img.copy()
+        cv2.putText(vis, "No foul line detected", (10, 30), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+        return vis
+    
+    # Detect vertical boundaries to get Hough lines
+    angle_mode = 'from_vertical' if USE_ABSOLUTE_ANGLES else 'from_horizontal'
+    left_boundary, right_boundary, edges, left_lines, right_lines = \
+        detect_vertical_boundaries_approach1(img, foul_line_params, angle_mode)
+    
+    # Create visualization
+    vis = img.copy()
+    
+    # Draw all left lines in GREEN
+    for line_data in left_lines:
+        x1, y1, x2, y2 = line_data['line']
+        cv2.line(vis, (x1, y1), (x2, y2), (0, 255, 0), 2)  # Green
+    
+    # Draw all right lines in BLUE
+    for line_data in right_lines:
+        x1, y1, x2, y2 = line_data['line']
+        cv2.line(vis, (x1, y1), (x2, y2), (255, 0, 0), 2)  # Blue
+    
+    # Draw foul line in RED
+    foul_y = int(foul_line_params['center_y'])
+    cv2.line(vis, (0, foul_y), (width, foul_y), (0, 0, 255), 2)  # Red
+    
+    # Draw detection region boundaries for reference
+    from .config import (
+        MASTER_LINE_VERTICAL_CROP_MODE,
+        MASTER_LINE_Y_TOP_CROP,
+        MASTER_LINE_Y_BOTTOM_CROP,
+        MASTER_LINE_PIXELS_FROM_CENTER,
+        MASTER_LINE_PIXELS_FROM_BOTTOM,
+        MASTER_LINE_PIXELS_ABOVE_FOUL,
+        MASTER_LINE_PIXELS_BELOW_FOUL
+    )
+    
+    if MASTER_LINE_VERTICAL_CROP_MODE == 'quarters':
+        y_top_crop = int(height * MASTER_LINE_Y_TOP_CROP)
+        y_bottom_crop = int(height * MASTER_LINE_Y_BOTTOM_CROP)
+    elif MASTER_LINE_VERTICAL_CROP_MODE == 'pixels_from_center':
+        img_center_y = height // 2
+        y_top_crop = img_center_y - MASTER_LINE_PIXELS_FROM_CENTER
+        y_bottom_crop = img_center_y + MASTER_LINE_PIXELS_FROM_CENTER
+    elif MASTER_LINE_VERTICAL_CROP_MODE == 'pixels_from_bottom':
+        y_bottom_crop = height - MASTER_LINE_PIXELS_FROM_BOTTOM
+        y_top_crop = y_bottom_crop - (2 * MASTER_LINE_PIXELS_FROM_BOTTOM)
+    elif MASTER_LINE_VERTICAL_CROP_MODE == 'pixels_from_foul':
+        foul_y = foul_line_params['center_y']
+        y_top_crop = foul_y - MASTER_LINE_PIXELS_ABOVE_FOUL
+        y_bottom_crop = foul_y + MASTER_LINE_PIXELS_BELOW_FOUL
+    elif MASTER_LINE_VERTICAL_CROP_MODE == 'fraction_from_bottom':
+        y_bottom_crop = int(height * MASTER_LINE_Y_BOTTOM_CROP)
+        y_top_crop = int(height * MASTER_LINE_Y_TOP_CROP)
+    else:
+        y_top_crop = height // 4
+        y_bottom_crop = 3 * height // 4
+    
+    # Draw crop region in yellow (dashed style)
+    cv2.line(vis, (0, y_top_crop), (width, y_top_crop), (0, 255, 255), 1)
+    cv2.line(vis, (0, y_bottom_crop), (width, y_bottom_crop), (0, 255, 255), 1)
+    
+    # Draw center line in white
+    mid_x = foul_line_params['center_x']
+    cv2.line(vis, (mid_x, 0), (mid_x, height), (255, 255, 255), 1)
+    
+    # Add text overlay with counts
+    cv2.putText(vis, f"Left Lines: {len(left_lines)}", (10, 30), 
+               cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+    cv2.putText(vis, f"Right Lines: {len(right_lines)}", (10, 60), 
+               cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
+    cv2.putText(vis, f"Crop Mode: {MASTER_LINE_VERTICAL_CROP_MODE}", (10, 90), 
+               cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+    
+    return vis
+
+
 def get_vertical_intermediates(img, foul_line_params):
     """
     Get intermediate results for vertical line detection.
@@ -155,6 +247,10 @@ def process_frame_intermediate(frame, mode, foul_line_params=None):
         intermediates = get_horizontal_intermediates(frame)
         key = mode.replace('_horizontal', '')
         return intermediates.get(key, frame)
+    
+    elif mode == 'hough_lines_vertical':
+        # Special handler for Hough lines visualization
+        return get_vertical_hough_lines(frame, foul_line_params)
     
     elif 'vertical' in mode:
         intermediates = get_vertical_intermediates(frame, foul_line_params)

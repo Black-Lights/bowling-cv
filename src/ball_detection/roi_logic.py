@@ -370,6 +370,7 @@ class BallTracker:
         self.search_type = 'initial'  # 'initial' or 'reactivation'
         self.last_known_y = None  # Y position when ball last seen
         self.reactivation_lost_frames = 0  # Frames without detection in reactivation mode
+        self.ever_detected = False  # True once ball is detected even once (NEVER resets)
         
         # Confirmation tracking (Problem 2 solution)
         self.confirmation_counter = 0  # Consecutive successful tracking frames
@@ -542,8 +543,15 @@ class BallTracker:
     
     def _global_search_selection(self, validated_candidates):
         """
-        Select best candidate from validated list using global search strategy
-        Two modes: Initial (near foul line) vs Reactivation (above last position)
+        Select best candidate from validated list using global search strategy.
+        
+        KEY PHYSICS CONSTRAINT: The ball can ONLY move toward pins (decreasing Y).
+        Once the ball has been detected at any Y position, valid search is ONLY
+        above that position (lower Y values). The ball cannot go backward.
+        
+        Two modes:
+        - Initial: Ball has NEVER been detected → search near foul line, exclude upper frame
+        - After detection: Ball was detected before → search ONLY above last known Y
         
         Args:
             validated_candidates: List of candidates passing Stage D filters
@@ -554,11 +562,12 @@ class BallTracker:
         if len(validated_candidates) == 0:
             return None
         
-        if self.search_type == 'initial':
-            # TYPE 1: Initial detection - focus near foul line, exclude upper frame
+        if not self.ever_detected:
+            # FIRST TIME DETECTION: Ball has never been seen
+            # Apply exclusion zone to avoid tracking bowler's head/body
             min_y_threshold = self.foul_line_y * self.config.FOUL_LINE_EXCLUSION_FACTOR
             
-            # Filter to candidates in valid zone (exclude upper 30%)
+            # Filter to candidates below exclusion zone (near foul line)
             valid_candidates = [
                 c for c in validated_candidates 
                 if c['center'][1] > min_y_threshold
@@ -572,37 +581,35 @@ class BallTracker:
             
             return selected
             
-        else:  # self.search_type == 'reactivation'
-            # TYPE 2: Reactivation - search only above last known position (toward pins)
-            if self.last_known_y is None:
-                # Fallback to initial mode if no last position
-                self.search_type = 'initial'
-                return self._global_search_selection(validated_candidates)
-            
-            # Search above (lower Y) last position with safety margin
-            # In image coordinates: smaller Y = higher up toward pins
-            max_y_search = self.last_known_y + self.config.REACTIVATION_SEARCH_MARGIN
-            
-            # Filter to candidates in valid zone (above last position + margin)
-            # Keep only candidates with Y < max_y_search (closer to pins/frame top)
-            valid_candidates = [
-                c for c in validated_candidates 
-                if c['center'][1] < max_y_search
-            ]
+        else:
+            # BALL WAS PREVIOUSLY DETECTED: Search ONLY above last known position
+            # The ball can only move toward pins (decreasing Y), never backward
+            if self.last_known_y is not None:
+                # Search from last known Y upward (toward pins) with small margin below
+                max_y_search = self.last_known_y + self.config.REACTIVATION_SEARCH_MARGIN
+                
+                # Filter: only candidates ABOVE (or near) last known position
+                valid_candidates = [
+                    c for c in validated_candidates 
+                    if c['center'][1] < max_y_search
+                ]
+            else:
+                # Fallback: no last known position, search full frame
+                valid_candidates = validated_candidates
             
             if len(valid_candidates) == 0:
                 return None
             
             # Select candidate closest to last known position
-            def distance_to_last(candidate):
-                cx, cy = candidate['center']
-                if self.last_position:
+            if self.last_position is not None:
+                def distance_to_last(candidate):
+                    cx, cy = candidate['center']
                     lx, ly = self.last_position
                     return np.sqrt((cx - lx)**2 + (cy - ly)**2)
-                else:
-                    return abs(cy - self.last_known_y)
-            
-            selected = min(valid_candidates, key=distance_to_last)
+                selected = min(valid_candidates, key=distance_to_last)
+            else:
+                # Fallback: pick candidate closest to last known Y
+                selected = min(valid_candidates, key=lambda c: abs(c['center'][1] - self.last_known_y))
             
             return selected
     
@@ -675,7 +682,7 @@ class BallTracker:
             )
             return selected, roi_box, roi_size, 'local'
     
-    def _update_state(self, selected_candidate, frame_idx):
+    def _update_state(self, selected_candidate, frame_idx, prediction=None):
         """
         Update Kalman filter and state management
         CRITICAL: Only called with VALIDATED candidates (passed Stage D)
@@ -683,6 +690,7 @@ class BallTracker:
         Args:
             selected_candidate: Candidate dict or None
             frame_idx: Current frame number
+            prediction: Kalman prediction dict (optional)
         """
         if selected_candidate:
             cx, cy = selected_candidate['center']
@@ -696,6 +704,7 @@ class BallTracker:
             # Activate tracking
             if not self.tracking_active:
                 self.tracking_active = True
+                self.ever_detected = True  # Ball has been seen at least once — NEVER resets
                 if self.config.VERBOSE and frame_idx % 30 == 0:
                     print(f"  Frame {frame_idx}: Ball detected! Activating local tracking mode")
             
@@ -751,6 +760,21 @@ class BallTracker:
             # No detection
             self.lost_frames += 1
             
+            # If tracking was active and we have a prediction, update the search coordinate
+            # so the reactivation search zone follows the ball's coasting path
+            if self.tracking_active and prediction is not None:
+                self.last_known_y = prediction['y']
+                
+                # Record Kalman prediction to trajectory if configured
+                if getattr(self.config, 'RECORD_KALMAN_PREDICTIONS', False):
+                    # We need a radius for the trajectory tuple (cx, cy, frame, radius)
+                    # Use the last known radius if available
+                    last_radius = self.trajectory[-1][3] if self.trajectory else 20.0
+                    self.trajectory.append((prediction['x'], prediction['y'], frame_idx, last_radius))
+                    
+                    if self.config.VERBOSE and frame_idx % 30 == 0:
+                        print(f"  Frame {frame_idx}: Using Kalman prediction (lost {self.lost_frames}/{self.config.MAX_LOST_FRAMES})")
+            
             # Increment reactivation timeout counter if in reactivation mode
             if self.search_type == 'reactivation' and not self.tracking_active:
                 self.reactivation_lost_frames += 1
@@ -768,7 +792,6 @@ class BallTracker:
                 # Determine search strategy based on confirmation status
                 use_restricted_search = (
                     self.is_confirmed and 
-                    self.total_distance_traveled >= self.config.SPATIAL_CONFIRMATION_DISTANCE and
                     self.last_position is not None
                 )
                 
@@ -834,7 +857,7 @@ class BallTracker:
         )
         
         # STEP 4: Update Kalman filter and state (ONLY with validated candidate)
-        self._update_state(selected, frame_idx)
+        self._update_state(selected, frame_idx, prediction)
         
         # Return complete result
         result = {
@@ -847,6 +870,8 @@ class BallTracker:
             'all_candidates': validated_candidates,
             'candidates_count': len(validated_candidates),
             'last_known_y': self.last_known_y,  # For reactivation zone visualization
+            'is_confirmed': self.is_confirmed,  # For visualization (exclusion zone display)
+            'ever_detected': self.ever_detected,  # True once ball detected even once
             # Stage F: Stop condition fields
             'trajectory_complete': self.trajectory_complete,
             'stop_frame': self.stop_frame,

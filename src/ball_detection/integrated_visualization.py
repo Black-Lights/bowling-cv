@@ -13,7 +13,7 @@ from pathlib import Path
 from tqdm import tqdm
 
 
-def generate_integrated_tracking_videos(video_name, frames, masks, tracking_results, config, output_dir):
+def generate_integrated_tracking_videos(video_name, frames, masks, tracking_results, config, output_dir, foul_line_y=None):
     """
     Generate visualization videos for integrated tracking pipeline
     
@@ -24,6 +24,7 @@ def generate_integrated_tracking_videos(video_name, frames, masks, tracking_resu
         tracking_results: List of tracking result dicts from BallTracker.process_frame()
         config: Configuration module
         output_dir: Output directory for videos
+        foul_line_y: Y-coordinate of foul line (optional, for accurate exclusion zone visualization)
     
     Returns:
         dict: Mapping of video names to file paths
@@ -136,18 +137,45 @@ def generate_integrated_tracking_videos(video_name, frames, masks, tracking_resu
             search_type = result.get('search_type', 'initial')
             
             if search_type == 'initial':
-                # Draw exclusion zone (upper 30%)
-                exclusion_y = int(height * config.FOUL_LINE_EXCLUSION_FACTOR)
-                overlay = vis.copy()
-                cv2.rectangle(overlay, (0, 0), (width, exclusion_y), (0, 0, 255), -1)
-                cv2.addWeighted(overlay, 0.2, vis, 0.8, 0, vis)
-                cv2.putText(vis, "EXCLUSION ZONE", (width//2 - 100, exclusion_y - 10),
-                           cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+                # Draw exclusion zone (calculated from foul line for accuracy)
+                # This matches the actual logic in roi_logic.py
+                if foul_line_y is not None:
+                    exclusion_y = int(foul_line_y * config.FOUL_LINE_EXCLUSION_FACTOR)
+                else:
+                    # Fallback to frame height if foul line not provided
+                    exclusion_y = int(height * config.FOUL_LINE_EXCLUSION_FACTOR)
                 
-                # Draw search zone
-                cv2.line(vis, (0, exclusion_y), (width, exclusion_y), (0, 255, 0), 2)
-                cv2.putText(vis, "SEARCH ZONE", (10, exclusion_y + 30),
-                           cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+                # Only draw exclusion zone if ball has NEVER been detected
+                # Once detected, search is restricted to above last known Y
+                if not result.get('ever_detected', False):
+                    overlay = vis.copy()
+                    cv2.rectangle(overlay, (0, 0), (width, exclusion_y), (0, 0, 255), -1)
+                    cv2.addWeighted(overlay, 0.2, vis, 0.8, 0, vis)
+                    cv2.putText(vis, "EXCLUSION ZONE", (width//2 - 100, exclusion_y - 10),
+                               cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+                    
+                    # Draw search zone
+                    cv2.line(vis, (0, exclusion_y), (width, exclusion_y), (0, 255, 0), 2)
+                    cv2.putText(vis, "SEARCH ZONE", (10, exclusion_y + 30),
+                               cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+                else:
+                    # Ball was previously detected — search only above last known Y
+                    if result.get('last_known_y') is not None:
+                        max_y_search = result['last_known_y'] + config.REACTIVATION_SEARCH_MARGIN
+                        max_y_search = max(0, min(height, int(max_y_search)))
+                        
+                        # Shade below search boundary (no search zone)
+                        overlay = vis.copy()
+                        cv2.rectangle(overlay, (0, max_y_search), (width, height), (0, 0, 255), -1)
+                        cv2.addWeighted(overlay, 0.15, vis, 0.85, 0, vis)
+                        
+                        cv2.line(vis, (0, max_y_search), (width, max_y_search), (0, 255, 0), 3)
+                        cv2.putText(vis, f"SEARCH ABOVE Y={max_y_search} (toward pins)", 
+                                   (10, max(max_y_search - 10, 25)),
+                                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+                    else:
+                        cv2.putText(vis, "FULL FRAME SEARCH (ball lost, no last position)", (10, 30),
+                                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
             
             else:  # reactivation
                 # Draw search boundary using actual last_known_y from tracker

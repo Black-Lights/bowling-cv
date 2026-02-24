@@ -371,6 +371,10 @@ class PinCounter:
         # Step 5: Filter contours (now with Y-position filtering)
         self.filter_contours(top_y_max=roi_height if boundary_data is None else top_y)
         
+        # Step 5.5: Group vertically stacked pins
+        if getattr(config, 'GROUP_VERTICAL_PINS', True):
+            self._group_vertical_pins()
+        
         # Step 6: Count pins
         remaining_pins = len(self.valid_contours)
         toppled_pins = config.TOTAL_PINS - remaining_pins
@@ -447,6 +451,80 @@ class PinCounter:
             confidence *= 0.8  # Lots of noise
         
         return max(0.0, min(1.0, confidence))
+
+    def _group_vertical_pins(self):
+        """
+        Group vertically stacked pin segments into a single pin.
+        When camera angle creates perspective overlap, pins behind each other
+        or segmented parts of the same pin will have similar X coordinates.
+        Groups them if their X centers are within the threshold.
+        """
+        if not self.valid_contours:
+            return
+            
+        threshold_x = getattr(config, 'VERTICAL_GROUP_THRESHOLD_X', 20)
+        grouped_pins = []
+        
+        # Sort contours by X coordinate to easily find adjacent ones
+        contours_sorted = sorted(self.valid_contours, key=lambda c: c['center'][0])
+        
+        current_group = [contours_sorted[0]]
+        
+        for pin in contours_sorted[1:]:
+            prev_pin = current_group[-1]
+            
+            # Check difference in X coordinate
+            if abs(pin['center'][0] - prev_pin['center'][0]) <= threshold_x:
+                current_group.append(pin)
+            else:
+                # Merge current group into a single pin representation
+                grouped_pins.append(self._merge_pin_group(current_group))
+                current_group = [pin]
+                
+        # Handle the last group
+        if current_group:
+            grouped_pins.append(self._merge_pin_group(current_group))
+            
+        if config.VERBOSE and len(self.valid_contours) != len(grouped_pins):
+            print(f"   🔄 Grouped {len(self.valid_contours)} segments into {len(grouped_pins)} stacked pins")
+            
+        self.valid_contours = grouped_pins
+        
+    def _merge_pin_group(self, group):
+        """
+        Merge a list of pin dictionaries into a single pin dictionary by bounding them all.
+        """
+        if len(group) == 1:
+            return group[0]
+            
+        # Find composite bounding box
+        x_min = min([p['bbox'][0] for p in group])
+        y_min = min([p['bbox'][1] for p in group])
+        x_max = max([p['bbox'][0] + p['bbox'][2] for p in group])
+        y_max = max([p['bbox'][1] + p['bbox'][3] for p in group])
+        
+        w = x_max - x_min
+        h = y_max - y_min
+        
+        # Calculate new area and center
+        total_area = sum([p['area'] for p in group])
+        center = (x_min + w//2, y_min + h//2)
+        
+        # Average aspect ratio and solidity (approximate)
+        avg_aspect = sum([p['aspect_ratio'] for p in group]) / len(group)
+        avg_solidity = sum([p['solidity'] for p in group]) / len(group)
+        
+        # Keep the largest contour as representative for drawing purposes
+        largest_contour_pin = max(group, key=lambda p: p['area'])
+        
+        return {
+            'contour': largest_contour_pin['contour'],
+            'area': total_area,
+            'bbox': (x_min, y_min, w, h),
+            'aspect_ratio': avg_aspect,
+            'solidity': avg_solidity,
+            'center': center
+        }
 
 
 if __name__ == "__main__":

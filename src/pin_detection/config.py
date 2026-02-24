@@ -21,17 +21,42 @@ ASSETS_DIR = os.path.join(BASE_DIR, 'assets', 'input')
 OUTPUT_DIR = os.path.join(BASE_DIR, 'output')
 
 # Video configuration
-VIDEO_NAMES = ['cropped_test3']  # Add more videos as needed
+VIDEO_NAMES = [
+    'cropped_test3.mp4',
+    'cropped_test6.mp4',
+    'cropped_test7.mp4',
+    'cropped_test9.mp4',
+    'cropped_test10.mp4',
+    'cropped_test12.mp4',
+    'cropped_test13.mp4',
+    'cropped_test14.mp4',
+    'cropped_test15.mp4',
+    'cropped_test16.mp4',
+    'cropped_test18.mp4',
+    'cropped_test19.mp4',
+    'cropped_test20.mp4',
+    'cropped_test21.mp4',
+    'cropped_test22.mp4',
+    'cropped_test23.mp4',
+    'cropped_test24.mp4',
+    'cropped_test25.mp4',
+    'cropped_test26.mp4',
+    'cropped_test27.mp4',
+    'cropped_test28.mp4',
+    'cropped_test29.mp4',
+    'cropped_test30.mp4',
+]  # Add more videos as needed
 
 # ============================================================================
 # MASKING PARAMETERS
 # ============================================================================
 
 # Extended masking for pin area (above top boundary)
-PIN_AREA_UNMASK_EXTENSION = 20  # Pixels to extend left/right boundaries OUTWARD
+PIN_AREA_UNMASK_EXTENSION = 10  # Pixels to extend left/right boundaries OUTWARD
 
 # This reveals our pins fully while preventing adjacent lane pins from being visible
 # Adjust this value based on your camera angle and lane width
+# Set to 0 to only look strictly within the extrapolated lane lines
 
 # ============================================================================
 # FRAME SELECTION PARAMETERS
@@ -73,6 +98,10 @@ MORPH_ITERATIONS = 2           # Number of iterations for morphology operations
 # Pin contour area constraints (in pixels²)
 MIN_PIN_AREA = 150             # Minimum contour area to be considered a pin
 MAX_PIN_AREA = 8000            # Maximum contour area to be considered a pin
+
+# Pin grouping constraints
+GROUP_VERTICAL_PINS = True     # If True, consider contours with similar X coordinates as a single pin
+VERTICAL_GROUP_THRESHOLD_X = 30 # Max pixel difference in X coordinate to group vertically stacked pins
 
 # Pin aspect ratio constraints (width/height)
 MIN_PIN_ASPECT_RATIO = 0.2     # Minimum aspect ratio (tall and thin)

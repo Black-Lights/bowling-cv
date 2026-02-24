@@ -248,7 +248,7 @@ def main():
                 
                 integrated_output_dir = str(output_base_dir / 'ball_detection' / 'intermediate')
                 result = generate_integrated_tracking_videos(
-                    video_name, frames, masks, tracking_results, config, integrated_output_dir
+                    video_name, frames, masks, tracking_results, config, integrated_output_dir, foul_line_y
                 )
                 
                 if result:

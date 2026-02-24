@@ -24,7 +24,25 @@ VIDEO_FILES = [
     'cropped_test6.mp4',
     'cropped_test7.mp4',
     'cropped_test9.mp4',
-    'cropped_test10.mp4'
+    'cropped_test10.mp4',
+    'cropped_test12.mp4',
+    'cropped_test13.mp4',
+    'cropped_test14.mp4',
+    'cropped_test15.mp4',
+    'cropped_test16.mp4',
+    'cropped_test18.mp4',
+    'cropped_test19.mp4',
+    'cropped_test20.mp4',
+    'cropped_test21.mp4',
+    'cropped_test22.mp4',
+    'cropped_test23.mp4',
+    'cropped_test24.mp4',
+    'cropped_test25.mp4',
+    'cropped_test26.mp4',
+    'cropped_test27.mp4',
+    'cropped_test28.mp4',
+    'cropped_test29.mp4',
+    'cropped_test30.mp4',
 ]
 
 # ============================================
@@ -110,16 +128,18 @@ MAX_BALL_RADIUS = 150  # Maximum ball radius (pixels) - ball at foul line
 # Velocity Filtering (Global Search Mode)
 MIN_VELOCITY_Y = -2  # Minimum Y velocity (negative = toward pins, away from camera)
                      # Filters out bowler's body and lateral movements
-FOUL_LINE_PRIORITY_ZONE = 200  # Pixels from bottom boundary to prioritize detection
+FOUL_LINE_PRIORITY_ZONE = 500  # Pixels from bottom boundary to prioritize detection
                                # Focus on area near foul line for initial detection
 
 # Kalman Filter Parameters
 KALMAN_PROCESS_NOISE = 1.0      # Process noise covariance (motion model uncertainty)
 KALMAN_MEASUREMENT_NOISE = 10.0  # Measurement noise covariance (detection uncertainty)
                                  # Lower = trust measurements more, Higher = trust prediction more
+RECORD_KALMAN_PREDICTIONS = True # Record Kalman predictions to trajectory when ball is lost
+                                 # (Allows trajectory to continue until MAX_LOST_FRAMES timeout)
 
 # State Management
-MAX_LOST_FRAMES = 5  # Maximum consecutive frames without detection before reverting to global search
+MAX_LOST_FRAMES = 10  # Maximum consecutive frames without detection before reverting to global search
                       # Prevents getting stuck in local mode when ball is lost
                       # Low value (2-3) prevents Kalman drift when ball hits pins
 
@@ -132,7 +152,7 @@ SPATIAL_CONFIRMATION_DISTANCE = 240  # Minimum travel distance (pixels) to confi
                                       # Approximately 12 feet from foul line in perspective view
                                       # Prevents early search restriction if only tracking hand
 
-SEARCH_BUFFER = 50  # Buffer (pixels) above last known Y position for restricted search
+SEARCH_BUFFER = 10   # Buffer (pixels) above last known Y position for restricted search
                     # Adds safety margin to account for prediction uncertainty
 
 # Global Search Configuration (Two Types)
@@ -141,8 +161,12 @@ REACTIVATION_SEARCH_MARGIN = 20  # Pixels above last known Y to search when ball
 REACTIVATION_TIMEOUT = 100  # Frames of failed reactivation search before resetting to full frame
                             # If ball not found after this many frames in reactivation mode,
                             # reset to initial search (useful when ball completes path or leaves frame)
-FOUL_LINE_EXCLUSION_FACTOR = 0.6  # Exclude upper 30% of frame in initial global search
-                                   # Prevents tracking bowler's head instead of ball
+FOUL_LINE_EXCLUSION_FACTOR = 0.3  # Exclude upper portion of frame in initial global search
+                                    # LOWER value = LARGER search area (more of frame is searched)
+                                    # Example: 0.3 → search from Y=(foul_line * 0.3) to Y=foul_line
+                                    # If foul=581, then search Y=174 to Y=581 (larger area)
+                                    # If 0.6, then search Y=348 to Y=581 (smaller area)
+                                    # Decrease this to search more of the lane near pins
 
 # Stage C Intermediate Videos (for debugging)
 SAVE_ROI_GLOBAL_SEARCH_VIDEO = True      # Global search mode visualization
@@ -199,12 +223,12 @@ SAVE_FULL_BLOB_PIPELINE_VIDEO = True         # 2x3 grid showing all stages
 
 # Stop tracking when ball reaches pin area
 ENABLE_STOP_CONDITION = True                 # Enable automatic stop when near pins
-STOP_THRESHOLD_PCT = -0.03                   # Stop when Y ≤ (top_boundary + STOP_THRESHOLD_PCT * frame_height)
+STOP_THRESHOLD_PCT = -0.01                   # Stop when Y ≤ (top_boundary + STOP_THRESHOLD_PCT * frame_height)
                                              # Negative = stop ABOVE top boundary (toward frame top)
                                              # Example: If top=130, height=954, stop at Y≤111 (130 - 19)
 
 # Trajectory Interpolation using Kalman Filter predictions
-INTERPOLATE_TO_BOUNDARY = False               # Extend trajectory beyond last detection using Kalman
+INTERPOLATE_TO_BOUNDARY = True                # Extend trajectory beyond last detection using Kalman
 NUM_KALMAN_PREDICTIONS_AFTER_STOP = 5        # Number of Kalman predictions to collect after stopping
                                              # These predictions simulate future ball positions
 MARK_INTERPOLATED_POINTS = True              # Visual distinction in plots (dashed line)

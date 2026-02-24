@@ -268,21 +268,46 @@ class LaneDetector:
             angle_mode=angle_mode
         )
         
-        if master_left is None or master_right is None:
-            raise RuntimeError("Could not compute master lines")
+        # Better error handling with informative messages
+        if master_left is None and master_right is None:
+            raise RuntimeError(
+                f"Could not compute master lines for BOTH sides.\n"
+                f"  Left lines detected: {len(collection_data['left_lines'])}\n"
+                f"  Right lines detected: {len(collection_data['right_lines'])}\n"
+                f"  → Check if lane boundaries are visible in the video."
+            )
+        elif master_left is None:
+            print(f"⚠️  WARNING: Could not detect LEFT boundary ({len(collection_data['left_lines'])} lines found)")
+            print(f"  → Video may be cropped too tightly on the left side")
+            print(f"  → Using RIGHT boundary only for now...")
+            # Use right boundary for both sides as fallback
+            master_left = master_right.copy()
+            master_left['x_intersect'] = 0  # Left edge
+        elif master_right is None:
+            print(f"⚠️  WARNING: Could not detect RIGHT boundary ({len(collection_data['right_lines'])} lines found)")
+            print(f"  → Video may be cropped too tightly on the right side")
+            print(f"  → Using LEFT boundary only for now...")
+            # Use left boundary for both sides as fallback
+            cap = cv2.VideoCapture(self.video_path)
+            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            cap.release()
+            master_right = master_left.copy()
+            master_right['x_intersect'] = width - 1  # Right edge
         
         self.boundaries['left'] = master_left
         self.boundaries['right'] = master_right
         self._sides_detected = True
         
-        # Save bin analysis plots if configured
+        # Save bin analysis plots if configured (only if debug data exists)
         if self.config.SAVE_BIN_ANALYSIS_PLOTS:
-            visualize_bin_analysis(debug_left, 'left', 
-                                  os.path.join(self.output_dir, 'bin_analysis_left.png'),
-                                  angle_mode)
-            visualize_bin_analysis(debug_right, 'right',
-                                  os.path.join(self.output_dir, 'bin_analysis_right.png'),
-                                  angle_mode)
+            if debug_left is not None:
+                visualize_bin_analysis(debug_left, 'left', 
+                                      os.path.join(self.output_dir, 'bin_analysis_left.png'),
+                                      angle_mode)
+            if debug_right is not None:
+                visualize_bin_analysis(debug_right, 'right',
+                                      os.path.join(self.output_dir, 'bin_analysis_right.png'),
+                                      angle_mode)
         
         # Generate intermediate visualization videos if configured
         if self.config.SAVE_INTERMEDIATE_VIDEOS:
@@ -339,22 +364,23 @@ class LaneDetector:
         
         # Load and process all frames
         masked_frames = self._process_masked_frames()
-        preprocessed_frames = self._preprocess_frames(masked_frames)
         
-        # Save videos only if configured
+        # Save masked video if configured
         if self.config.SAVE_MASKED_VIDEO:
             masked_video_path = os.path.join(self.output_dir, f'masked_{self.video_name}.mp4')
             print(f"  Saving masked video to {os.path.basename(masked_video_path)}...")
             self._save_frames_as_video(masked_frames, masked_video_path)
         
+        # Step 3.2: Detect top boundary from frames
+        # NEW method does preprocessing (steps 1-3) + detection (steps 4-7)
+        print("  Detecting top boundary using Sobel edge detection...")
+        detections, preprocessed_frames = self._detect_top_boundary_from_frames(masked_frames)
+        
+        # Save preprocessed video if configured (using frames from NEW method)
         if self.config.SAVE_PREPROCESSED_VIDEO:
             preprocessed_video_path = os.path.join(self.output_dir, f'preprocessed_{self.video_name}.mp4')
             print(f"  Saving preprocessed video to {os.path.basename(preprocessed_video_path)}...")
             self._save_frames_as_video(preprocessed_frames, preprocessed_video_path)
-        
-        # Step 3.2: Detect top boundary from frames
-        print("  Detecting top boundary using Sobel edge detection...")
-        detections = self._detect_top_boundary_from_frames(preprocessed_frames)
         
         # Step 3.3: Fit MSAC line from all detections
         cap = cv2.VideoCapture(self.video_path)
@@ -754,8 +780,8 @@ class LaneDetector:
             for frame in frames:
                 processed = preprocess_frame_hsv(
                     frame,
-                    self.config.MAX_PATCH_SIZE_ROW,
-                    self.config.MAX_PATCH_SIZE_COL,
+                    self.config.GAP_FILL_MAX_PATCH_SIZE_ROW,
+                    self.config.GAP_FILL_MAX_PATCH_SIZE_COL,
                     self.config.TOP_REGION_RATIO,
                     self.config.MAX_TOP_PATCH_AREA
                 )
@@ -776,19 +802,83 @@ class LaneDetector:
     
     def _detect_top_boundary_from_frames(self, frames):
         """
-        Internal: Detect top boundary from frame array.
+        Internal: Detect top boundary from frame array using new HSV-based pipeline.
+        Returns both detection results and preprocessed frames.
+        
+        Supports selective frame processing based on config:
+        - 'all': Process all frames
+        - 'last': Process only last N frames
+        - 'first': Process only first N frames
+        - 'range': Process specific frame range
+        
+        Args:
+            frames: Raw masked frames
+            
+        Returns:
+            (detections, preprocessed_frames) tuple
         """
         from tqdm import tqdm
         from .top_boundary_detection import detect_top_boundary_sobel
         
-        detections = []
-        with tqdm(total=len(frames), desc="  Detecting boundaries") as pbar:
-            for frame in frames:
-                detection = detect_top_boundary_sobel(frame, self.config)
-                detections.append(detection)
+        total_frames = len(frames)
+        
+        # Determine which frames to process based on config
+        mode = self.config.TOP_DETECTION_FRAME_MODE
+        
+        if mode == 'all':
+            frame_indices = list(range(total_frames))
+            print(f"  Processing all {total_frames} frames...")
+        elif mode == 'last':
+            n_frames = min(self.config.TOP_DETECTION_N_FRAMES, total_frames)
+            frame_indices = list(range(total_frames - n_frames, total_frames))
+            print(f"  Processing LAST {n_frames} frames (frames {frame_indices[0]}-{frame_indices[-1]})...")
+        elif mode == 'first':
+            n_frames = min(self.config.TOP_DETECTION_N_FRAMES, total_frames)
+            frame_indices = list(range(n_frames))
+            print(f"  Processing FIRST {n_frames} frames (frames {frame_indices[0]}-{frame_indices[-1]})...")
+        elif mode == 'range':
+            start = max(0, min(self.config.TOP_DETECTION_FRAME_START, total_frames - 1))
+            end = max(start, min(self.config.TOP_DETECTION_FRAME_END, total_frames - 1))
+            frame_indices = list(range(start, end + 1))
+            print(f"  Processing frame RANGE {start}-{end} ({len(frame_indices)} frames)...")
+        else:
+            # Fallback to all frames
+            frame_indices = list(range(total_frames))
+            print(f"  Unknown mode '{mode}', processing all {total_frames} frames...")
+        
+        detections = [None] * total_frames  # Pre-allocate with None
+        preprocessed_frames = []
+        
+        with tqdm(total=len(frame_indices), desc="  Detecting boundaries") as pbar:
+            for idx in frame_indices:
+                frame = frames[idx]
+                # Use new detection method - does preprocessing in steps 1-3
+                detection = detect_top_boundary_sobel(
+                    frame, 
+                    self.config,
+                    output_dir=self.output_dir,
+                    video_name=f'{self.video_name}_frame{idx:04d}',
+                    is_preprocessed=False  # Do preprocessing in detection
+                )
+                detections[idx] = detection
+                preprocessed_frames.append(detection['preprocessed_frame'])
                 pbar.update(1)
         
-        return detections
+        # Fill in preprocessed frames for unprocessed indices (for video saving)
+        if len(preprocessed_frames) < total_frames:
+            print(f"  Creating preprocessed frames for remaining {total_frames - len(preprocessed_frames)} frames...")
+            full_preprocessed = []
+            proc_idx = 0
+            for idx in range(total_frames):
+                if idx in frame_indices:
+                    full_preprocessed.append(preprocessed_frames[proc_idx])
+                    proc_idx += 1
+                else:
+                    # For unprocessed frames, just use the masked frame
+                    full_preprocessed.append(frames[idx])
+            preprocessed_frames = full_preprocessed
+        
+        return detections, preprocessed_frames
     
     
     def _save_frames_as_video(self, frames, output_path):

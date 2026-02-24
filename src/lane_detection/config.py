@@ -24,16 +24,34 @@ VIDEO_FILES = [
     'cropped_test6.mp4',
     'cropped_test7.mp4',
     'cropped_test9.mp4',
-    'cropped_test10.mp4'
+    'cropped_test10.mp4',
+    'cropped_test12.mp4',
+    'cropped_test13.mp4',
+    'cropped_test14.mp4',
+    'cropped_test15.mp4',
+    'cropped_test16.mp4',
+    'cropped_test18.mp4',
+    'cropped_test19.mp4',
+    'cropped_test20.mp4',
+    'cropped_test21.mp4',
+    'cropped_test22.mp4',
+    'cropped_test23.mp4',
+    'cropped_test24.mp4',
+    'cropped_test25.mp4',
+    'cropped_test26.mp4',
+    'cropped_test27.mp4',
+    'cropped_test28.mp4',
+    'cropped_test29.mp4',
+    'cropped_test30.mp4',
 ]
 
 # Output configuration
 SAVE_MASKED_VIDEO = True # Save masked video (will be deleted after processing if False)
-SAVE_PREPROCESSED_VIDEO = False  # Save preprocessed video (will be deleted after processing if False)
+SAVE_PREPROCESSED_VIDEO = True  # Save preprocessed video (will be deleted after processing if False)
 SAVE_SOBEL_VIDEO = True # Save Sobel filter visualization video
 SAVE_TOP_MASKED_VIDEO = False  # Save top boundary masked video
 SAVE_COLLECTION_VIDEO = False  # Save collection video for all frames
-SAVE_INTERMEDIATE_VIDEOS = False  # Enable legacy intermediate video debug system (see INTERMEDIATE_MODES below)
+SAVE_INTERMEDIATE_VIDEOS = True  # Enable legacy intermediate video debug system (see INTERMEDIATE_MODES below)
 
 # Frame caching for faster iteration (saves ~4 mins per video during development)
 SAVE_PREPROCESSED_FRAMES = True  # Save preprocessed frames as .npz file for reuse in later phases
@@ -65,45 +83,145 @@ ANGLE_TOLERANCE = 3
 USE_ABSOLUTE_ANGLES = True  # True = from_vertical (recommended)
 ANGLE_OFFSET = 0  # degrees
 
+# Master line vertical search region (for midline crossing rejection)
+# Defines the Y-range where lines are checked for crossing the vertical midline
+# Useful for low camera angles where you want to focus on a specific vertical region
+MASTER_LINE_VERTICAL_CROP_MODE = 'pixels_from_foul'  # Options: 'quarters', 'pixels_from_center', 'pixels_from_bottom', 'pixels_from_foul', 'fraction_from_bottom'
+MASTER_LINE_Y_TOP_CROP = 0.25      # Top crop: 0.25 = 25% from top (used in 'quarters' mode)
+MASTER_LINE_Y_BOTTOM_CROP = 0.75   # Bottom crop: 0.75 = 75% from top (used in 'quarters' mode)
+MASTER_LINE_PIXELS_FROM_CENTER = 150  # Pixels above/below center (used in 'pixels_from_center' mode)
+MASTER_LINE_PIXELS_FROM_BOTTOM = 300  # Pixels from bottom (used in 'pixels_from_bottom' mode)
+MASTER_LINE_PIXELS_ABOVE_FOUL = 150  # Pixels above foul line (used in 'pixels_from_foul' mode)
+MASTER_LINE_PIXELS_BELOW_FOUL = 100   # Pixels below foul line (used in 'pixels_from_foul' mode)
+# Examples:
+#   'quarters' mode: y_top = height * 0.25, y_bottom = height * 0.75 (default: wide range)
+#   'pixels_from_center' mode: y_center ± pixels_from_center (e.g., center ± 150px for low angles)
+#   'pixels_from_bottom' mode: y_bottom = height - pixels, y_top = y_bottom - 2*pixels (focused on bottom)
+#   'pixels_from_foul' mode: y_top = foul_y - pixels_above, y_bottom = foul_y + pixels_below (BEST for low angles!)
+#   'fraction_from_bottom' mode: Uses Y_BOTTOM_CROP as fraction from bottom
+
 
 # --- Top Boundary (Pin Area) ---
 
-# Use full video or limited frames for top detection
-TOP_DETECTION_USE_FULL_VIDEO = True
-TOP_DETECTION_FRAMES = 100  # Only used if USE_FULL_VIDEO = False
+# Frame Selection for Top Boundary Detection
+# This allows detecting top boundary from only specific frames (faster processing)
+# The detected line is then applied to ALL frames for visualization
 
-# Top scan region (avoid scoreboard at very top)
-TOP_SCAN_REGION_START = 0.10  # Start at 10% from top
-TOP_SCAN_REGION_END = 0.35    # End at 35% from top
+# Frame selection mode:
+#   'all'     - Process all frames (default, most accurate)
+#   'last'    - Process only last N frames (useful when pins are clearest at end)
+#   'first'   - Process only first N frames  
+#   'range'   - Process specific frame range (start to end)
+TOP_DETECTION_FRAME_MODE = 'last'
 
-# HSV preprocessing - Gap filling thresholds
-MAX_PATCH_SIZE_ROW = 100  # Fill horizontal gaps ≤ 100px
-MAX_PATCH_SIZE_COL = 50   # Fill vertical gaps ≤ 50px
+# Number of frames to use when mode is 'last' or 'first'
+TOP_DETECTION_N_FRAMES = 20
 
-# HSV preprocessing - Small patch removal from top (keeps only large pin deck area)
-TOP_REGION_RATIO = 0.3        # Top 30% of image to scan for small patches
-MAX_TOP_PATCH_AREA = 5000     # Remove patches < 5000 pixels from top (keeps only large pin deck)
+# Frame range when mode is 'range' (inclusive)
+TOP_DETECTION_FRAME_START = 200  # Start frame index (0-based)
+TOP_DETECTION_FRAME_END = 250    # End frame index (inclusive)
 
-# Sobel edge detection parameters
-SOBEL_KERNEL_SIZE = 5      # Kernel size (must be odd: 1, 3, 5, 7)
-SOBEL_THRESHOLD = 10       # Minimum edge strength
-CENTER_REGION_START = 0.25 # Center region start (25% from left)
-CENTER_REGION_END = 0.75   # Center region end (75% from left)
-TOP_CANDIDATES_RATIO = 0.20  # Top 20% strongest rows
+# === HSV Masking for Brown Lane Detection ===
+HSV_BROWN_LOWER = (0, 0, 50)      # Lower HSV threshold for brown color
+HSV_BROWN_UPPER = (20, 255, 255)  # Upper HSV threshold for brown color
 
-# MSAC (M-estimator SAmple Consensus) parameters
-MSAC_RESIDUAL_THRESHOLD = 5.0  # Max distance for inliers (pixels)
-MSAC_MAX_TRIALS = 1000         # Number of iterations
-MSAC_MIN_SAMPLES = 2           # Minimum points to fit line
-MSAC_RANDOM_STATE = 42         # For reproducibility
+# === Gap Filling Parameters ===
+# Fill small black patches (gaps in the masked lane)
+GAP_FILL_MAX_PATCH_SIZE_ROW = 100  # Fill horizontal gaps ≤ 100px
+GAP_FILL_MAX_PATCH_SIZE_COL = 50   # Fill vertical gaps ≤ 50px
 
+# === Legacy Preprocessing Parameters ===
+# Used by preprocess_frames.py for backward compatibility
+TOP_REGION_RATIO = 0.3       # Top 30% of frame for patch removal during preprocessing
+MAX_TOP_PATCH_AREA = 2000    # Maximum patch area to remove in top region during preprocessing
+
+# === Small Patch Removal (Top Region Only) ===
+# Remove small colored patches from top region (scoreboard, text, artifacts)
+PATCH_REMOVAL_TOP_START_RATIO = 0.10    # Start cleaning at 10% from top
+PATCH_REMOVAL_TOP_END_RATIO = 0.35      # End cleaning at 35% from top
+PATCH_REMOVAL_MIN_AREA = 500            # Remove patches smaller than this (px²)
+PATCH_REMOVAL_MAX_ASPECT_RATIO = 5.0   # Remove text-like elongated patches
+PATCH_REMOVAL_BORDER_THICKNESS = 5      # Pixels around patch for context check
+
+# === Sobel Edge Detection Parameters ===
+SOBEL_KERNEL_SIZE = 3           # Sobel kernel size (1, 3, 5, 7)
+SOBEL_EDGE_THRESHOLD = 10       # Minimum gradient strength for boundary points
+SOBEL_STRONG_EDGE_THRESHOLD = 15  # Threshold for strong edge detection in rows
+
+# === Boundary Search Region ===
+TOP_SEARCH_START_RATIO = 0.10   # Start searching at 10% from top
+TOP_SEARCH_END_RATIO = 0.35     # End searching at 35% from top
+TOP_SEARCH_LEFT_MARGIN = 0      # Left margin (0 = full width)
+TOP_SEARCH_RIGHT_MARGIN = None  # Right margin (None = full width)
+TOP_SEARCH_SAMPLE_INTERVAL = 3  # Sample every N pixels horizontally
+
+# === Line Fitting Parameters ===
+TOP_LINE_VERTICAL_TOLERANCE = 5     # Look ±N pixels vertically for edges
+TOP_LINE_MIN_EDGE_PIXELS = 10       # Minimum edge pixels per candidate row
+TOP_LINE_TOP_CANDIDATES = 10        # Number of top candidate rows to consider
+
+# === Angle Constraints ===
+TOP_LINE_ANGLE_MIN = -3.0       # Minimum allowed angle (degrees)
+TOP_LINE_ANGLE_MAX = 3.0        # Maximum allowed angle (degrees)
+
+# === Outlier Removal ===
+TOP_LINE_OUTLIER_IQR_MULTIPLIER = 1.5  # IQR multiplier for outlier detection
+TOP_LINE_MIN_POINTS = 5         # Minimum points required for line fitting
+
+# === Per-Frame Visualization Flags ===
+# WARNING: Enabling these creates plots for EVERY frame and significantly slows processing!
+# When enabled, all visualizations are saved to: output/<video_name>/intermediate/
+# 
+# Performance Impact:
+#   - Per-frame plots can add 15-20 minutes to processing time for 250 frames
+#   - Recommended: Keep ALL flags False for production use
+#   - Enable only for debugging specific detection issues
+#
+# Master control (recommended - overrides individual flags below):
+ENABLE_PER_FRAME_VISUALIZATIONS = False  # Set to True to enable all per-frame plots
+
+# Individual visualization controls (only used if ENABLE_PER_FRAME_VISUALIZATIONS = True):
+TOP_SAVE_HSV_MASK_VIZ = False           # Stage 1: HSV brown mask application
+TOP_SAVE_GAP_FILL_VIZ = False           # Stage 2: Small gap filling
+TOP_SAVE_PATCH_REMOVAL_VIZ = False      # Stage 3: Artifact removal from top region
+TOP_SAVE_SOBEL_VIZ = False              # Stage 4: Sobel edge detection map
+TOP_SAVE_BOUNDARY_POINTS_VIZ = False    # Stage 5: Sampled boundary points
+TOP_SAVE_FITTED_LINE_VIZ = False        # Stage 6: Final fitted line
+TOP_SAVE_COMPLETE_PIPELINE_VIZ = False  # Complete 6-panel pipeline view
+TOP_SAVE_ZOOMED_REGION_VIZ = False      # Zoomed view of top detection region
+
+
+# ============================================
+# OUTPUT FOLDER STRUCTURE
+# ============================================
+# 
+# output/<video_name>/
+# ├── boundary_data.json              # Final boundary coordinates
+# ├── preprocessed_frames.npz         # Cached preprocessed frames
+# ├── masked_<video>.mp4              # Lane-masked video
+# ├── preprocessed_<video>.mp4        # Preprocessed video
+# ├── final_all_boundaries_<video>.mp4  # Final result with all 4 boundaries
+# ├── top_vis_sobel_<video>.mp4       # Sobel visualization video
+# ├── msac_fitting_<video>.png        # MSAC line fitting analysis
+# ├── tracking_<video>.png            # Master line tracking plot
+# ├── bin_analysis_left.png           # Left master line voting
+# ├── bin_analysis_right.png          # Right master line voting
+# └── intermediate/                   # Per-frame debug visualizations
+#     ├── <video>_frame0000_hsv_mask.png         # (if enabled)
+#     ├── <video>_frame0000_gap_filling.png      # (if enabled)
+#     ├── <video>_frame0000_patch_removal.png    # (if enabled)
+#     ├── <video>_frame0000_sobel_edges.png      # (if enabled)
+#     ├── <video>_frame0000_boundary_points.png  # (if enabled)
+#     ├── <video>_frame0000_fitted_line.png      # (if enabled)
+#     ├── <video>_frame0000_top_detection_pipeline.png  # (if enabled)
+#     └── ... (one set per frame if ENABLE_PER_FRAME_VISUALIZATIONS = True)
 
 
 # ============================================
 # FILE MANAGEMENT - WHAT TO SAVE/DELETE
 # ============================================
 
-# --- Analysis Plots (Always generated) ---
+# --- Analysis Plots (Always generated, one per video) ---
 
 # Bin analysis plots (voting distribution)
 SAVE_BIN_ANALYSIS_PLOTS = True
@@ -155,6 +273,7 @@ INTERMEDIATE_MODES = [
     'grayscale_vertical',
     'otsu_vertical',
     'mask_vertical',
+    'hough_lines_vertical',  # Shows detected Hough lines (left=green, right=blue)
 ]
 
 # ============================================

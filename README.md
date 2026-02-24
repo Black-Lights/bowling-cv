@@ -382,6 +382,11 @@ bowling-cv/
       - Aspect ratio: 0.2-1.5
       - Solidity: >0.5
   
+  - ✅ **Vertical Pin Grouping**
+    - Advanced heuristic groups vertically stacked pin segments to prevent overcounting due to camera perspective
+    - Unmask extension minimized to exclude adjacent lane pin bleed
+    - Controlled by `GROUP_VERTICAL_PINS` and `VERTICAL_GROUP_THRESHOLD_X`
+  
   - ✅ **Result Classification**
     - STRIKE! (10/10) - All pins toppled
     - N Pins Down (N/10) - Partial pins toppled
@@ -715,7 +720,28 @@ Stage B (Motion) → Stage D (Filter ALL full-frame) → Stage C (Select based o
 
 ### Configuration Parameters
 
-**Key parameters in [config.py](src/ball_detection/config.py):**
+**Phase 1 - Lane Detection** in [src/lane_detection/config.py](src/lane_detection/config.py):
+
+```python
+# Master Line Vertical Search Region (Low Camera Angle Support)
+MASTER_LINE_VERTICAL_CROP_MODE = 'pixels_from_foul'  # Recommended for all angles
+MASTER_LINE_PIXELS_ABOVE_FOUL = 400  # Search 400px above foul line
+MASTER_LINE_PIXELS_BELOW_FOUL = 100  # Search 100px below foul line
+
+# Alternative modes:
+# 'quarters' - Classic mode: height * 0.25 to height * 0.75
+# 'pixels_from_center' - Center ± MASTER_LINE_PIXELS_FROM_CENTER
+# 'pixels_from_bottom' - Focus on lower region
+# 'fraction_from_bottom' - Fractional from bottom
+
+# Other Detection Parameters
+NUM_COLLECTION_FRAMES = 100          # Frames for line collection
+BIN_WIDTH = 10                       # Voting bin width (pixels)
+VOTE_THRESHOLD = 0.15                # Min votes: 15% of max
+ANGLE_TOLERANCE = 3                  # Angle filtering (degrees)
+```
+
+**Phase 2 - Ball Detection** in [src/ball_detection/config.py](src/ball_detection/config.py):
 
 ```python
 # Reactivation Search
@@ -932,6 +958,34 @@ For questions or collaboration inquiries:
 
 ## Recent Achievements
 
+### Phase 1: Top Boundary Detection - Complete Refactor (February 7, 2026)
+- **HSV-Based Brown Lane Masking**: Precise lane area isolation using HSV color space
+- **Smart Gap Filling**: Fills small black patches (configurable size) to close lane discontinuities
+- **Small Patch Removal**: Removes scoreboard text and artifacts from top 10-35% region only
+- **Full-Width Sobel Scanning**: Detects strongest horizontal edges across entire frame width
+- **Angle-Constrained Fitting**: Enforces -3° to +3° angle range for nearly horizontal lines
+- **IQR Outlier Removal**: Robust outlier detection using Interquartile Range method
+- **Weighted Line Fitting**: Uses edge gradient strength for accurate boundary placement
+- **Comprehensive Visualizations**: 7 visualization outputs showing complete pipeline
+  - HSV mask visualization
+  - Gap filling before/after
+  - Patch removal visualization
+  - Sobel edge strength map
+  - Detected boundary points
+  - Fitted line with angle info
+  - Complete 6-panel pipeline view
+- **Fully Configurable**: 25+ parameters in config.py for fine-tuning
+
+### Phase 1: Master Line Detection Improvements (February 7, 2026)
+- **Configurable Vertical Search Region** for low camera angle support
+- **5 Detection Modes**: quarters, pixels_from_center, pixels_from_bottom, pixels_from_foul, fraction_from_bottom
+- **`pixels_from_foul` mode** (recommended): Search relative to detected foul line
+  - `MASTER_LINE_PIXELS_ABOVE_FOUL`: Distance above foul line (default: 400px)
+  - `MASTER_LINE_PIXELS_BELOW_FOUL`: Distance below foul line (default: 100px)
+- **Camera-agnostic**: Works with any camera angle by using foul line as reference
+- **Prevents false detections**: Rejects lines outside configured vertical region
+- **Config file control**: All parameters adjustable in `src/lane_detection/config.py`
+
 ### Phase 4: Pin Detection System (February 6, 2026)
 - Extended boundary masking with outward expansion for complete pin visibility
 - Direct AFTER frame analysis with optimized brightness threshold
@@ -959,6 +1013,7 @@ For questions or collaboration inquiries:
 - Zero outliers detected in test6 (indicates robust tracking)
 
 ### Bug Fixes & Improvements
+- **Master line vertical region configuration** (Feb 7, 2026) - Solves low camera angle issues
 - Fixed reactivation search direction (critical fix)
 - Implemented shadow separation via erosion
 - Strengthened geometric filters
