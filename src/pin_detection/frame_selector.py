@@ -76,11 +76,12 @@ class FrameSelector:
         top_y = self.boundary_data['top_boundary']['y_position']
         
         # Find when ball crosses top boundary
-        trajectory = self.trajectory_data.get('trajectory_original', [])
+        # Phase 2 saves points under trajectory_points -> original, each with frame_number
+        trajectory = self.trajectory_data.get('trajectory_points', {}).get('original', [])
         
         for entry in trajectory:
             if entry['y'] <= top_y:
-                impact_frame = entry['frame']
+                impact_frame = entry['frame_number']
                 if config.VERBOSE:
                     print(f"   📍 Impact detected at frame {impact_frame} (y={entry['y']:.1f})")
                 return impact_frame
